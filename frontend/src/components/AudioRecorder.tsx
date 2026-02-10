@@ -31,10 +31,19 @@ export default function AudioRecorder({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastBlobRef = useRef<Blob | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+
+  // Helper to safely revoke and clear the current blob URL
+  function revokeAudioUrl() {
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+  }
 
   // Reset the recorder when resetKey changes (after successful upload)
   useEffect(() => {
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    revokeAudioUrl();
     setAudioUrl(null);
     setDuration(0);
     setLevel(0);
@@ -47,6 +56,7 @@ export default function AudioRecorder({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      revokeAudioUrl();
       cancelAnimationFrame(animFrameRef.current);
       if (timerRef.current) clearInterval(timerRef.current);
       if (countdownRef.current) clearInterval(countdownRef.current);
@@ -54,13 +64,6 @@ export default function AudioRecorder({
       audioCtxRef.current?.close().catch(() => {});
     };
   }, []);
-
-  // Revoke old audio URLs to prevent memory leaks
-  useEffect(() => {
-    return () => {
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
-    };
-  }, [audioUrl]);
 
   const updateLevel = useCallback(() => {
     const analyser = analyserRef.current;
@@ -78,24 +81,25 @@ export default function AudioRecorder({
 
   function beginCountdown() {
     // Clear any previous recording preview
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    revokeAudioUrl();
     setAudioUrl(null);
     lastBlobRef.current = null;
 
-    setCountdown(3);
+    let count = 3;
+    setCountdown(count);
     if (countdownRef.current) clearInterval(countdownRef.current);
 
     countdownRef.current = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          // Countdown finished — start recording
-          if (countdownRef.current) clearInterval(countdownRef.current);
-          countdownRef.current = null;
-          actuallyStartRecording();
-          return 0;
-        }
-        return prev - 1;
-      });
+      count -= 1;
+      if (count <= 0) {
+        // Countdown finished — start recording
+        if (countdownRef.current) clearInterval(countdownRef.current);
+        countdownRef.current = null;
+        setCountdown(0);
+        actuallyStartRecording();
+      } else {
+        setCountdown(count);
+      }
     }, 1000);
   }
 
@@ -111,8 +115,9 @@ export default function AudioRecorder({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
           sampleRate: 44100,
         },
       });
@@ -127,12 +132,15 @@ export default function AudioRecorder({
       source.connect(analyser);
       analyserRef.current = analyser;
 
-      // Start media recorder
-      const mediaRecorder = new MediaRecorder(stream, {
-        mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-          ? "audio/webm;codecs=opus"
-          : "audio/webm",
-      });
+      // Start media recorder — pick best supported format
+      const mimeType = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/ogg",
+      ].find((m) => MediaRecorder.isTypeSupported(m)) || "";
+
+      const mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       mediaRecorderRef.current = mediaRecorder;
       chunksRef.current = [];
 
@@ -141,10 +149,11 @@ export default function AudioRecorder({
       };
 
       mediaRecorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        const blob = new Blob(chunksRef.current, { type: mediaRecorder.mimeType });
         lastBlobRef.current = blob;
+        revokeAudioUrl();
         const url = URL.createObjectURL(blob);
-        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrlRef.current = url;
         setAudioUrl(url);
         stream.getTracks().forEach((t) => t.stop());
         audioCtx.close().catch(() => {});
@@ -193,7 +202,7 @@ export default function AudioRecorder({
   }
 
   function handleDiscard() {
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    revokeAudioUrl();
     setAudioUrl(null);
     lastBlobRef.current = null;
     setDuration(0);
@@ -332,7 +341,7 @@ export default function AudioRecorder({
       {audioUrl && !recording && countdown === 0 && (
         <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-900">
           <p className="mb-2 text-xs text-gray-500">Preview your recording:</p>
-          <audio controls src={audioUrl} className="w-full" />
+          <audio key={audioUrl} controls src={audioUrl} className="w-full" />
         </div>
       )}
     </div>

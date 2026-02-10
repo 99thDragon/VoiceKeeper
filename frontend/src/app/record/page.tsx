@@ -134,8 +134,10 @@ function RecordPageContent() {
   }
 
   async function handleRecordingComplete(blob: Blob) {
-    const file = new File([blob], `recording-${Date.now()}.webm`, {
-      type: "audio/webm",
+    // Use the blob's actual MIME type to pick the right file extension
+    const ext = blob.type.includes("ogg") ? ".ogg" : ".webm";
+    const file = new File([blob], `recording-${Date.now()}${ext}`, {
+      type: blob.type || "audio/webm",
     });
     await submitAudio(file);
   }
@@ -353,6 +355,7 @@ function RecordPageContent() {
                 {playingSampleId === s.id && s.audio_url && (
                   <div className="mt-2">
                     <audio
+                      autoPlay
                       controls
                       src={`${API_BASE_URL}${s.audio_url}`}
                       className="w-full"

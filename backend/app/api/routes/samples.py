@@ -2,7 +2,7 @@ import logging
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -43,7 +43,7 @@ def _build_audio_url(file_path: str) -> str | None:
 async def upload_sample(
     voice_id: int,
     file: UploadFile,
-    transcript: str | None = None,
+    transcript: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     profile = db.query(VoiceProfile).filter(VoiceProfile.id == voice_id).first()

@@ -1,4 +1,5 @@
 import logging
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -119,21 +120,62 @@ def preprocess_audio(input_path: Path, output_path: Path) -> AudioInfo:
     )
 
 
+def _convert_to_wav(input_path: Path, output_path: Path) -> None:
+    """Convert any audio format to WAV using ffmpeg."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-i", str(input_path),
+                "-ac", "1",           # mono
+                "-ar", "44100",       # intermediate sample rate
+                "-sample_fmt", "s16", # 16-bit
+                str(output_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            raise AudioProcessingError(
+                f"Failed to convert audio file: {result.stderr[-200:]}"
+            )
+    except FileNotFoundError:
+        raise AudioProcessingError(
+            "ffmpeg not found. Please install ffmpeg to process audio uploads."
+        )
+
+
 def process_uploaded_sample(
     raw_path: Path, voice_id: int, filename_stem: str
 ) -> tuple[Path, AudioInfo]:
     """
-    Full pipeline: validate raw upload, preprocess, return processed path + info.
+    Full pipeline: convert to WAV if needed, validate, preprocess, return processed path + info.
     """
-    # Validate the raw file first
-    validate_audio(raw_path)
-
-    # Create processed output path
     processed_dir = settings.UPLOAD_DIR / str(voice_id) / "processed"
     processed_path = processed_dir / f"{filename_stem}.wav"
 
-    # Preprocess
-    info = preprocess_audio(raw_path, processed_path)
+    # For non-WAV formats (WebM, MP3, etc.), convert to WAV first via ffmpeg
+    ext = raw_path.suffix.lower()
+    if ext != ".wav":
+        temp_wav = raw_path.with_suffix(".tmp.wav")
+        _convert_to_wav(raw_path, temp_wav)
+        source_path = temp_wav
+    else:
+        source_path = raw_path
+        temp_wav = None
+
+    try:
+        # Validate the WAV source
+        validate_audio(source_path)
+
+        # Preprocess (resample to 22050, normalize, trim silence)
+        info = preprocess_audio(source_path, processed_path)
+    finally:
+        # Clean up temp WAV
+        if temp_wav and temp_wav.exists():
+            temp_wav.unlink()
 
     logger.info(
         "Processed sample: %s -> %s (%.1fs, %d Hz)",
