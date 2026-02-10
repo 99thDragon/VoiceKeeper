@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # Audio settings
     SAMPLE_RATE: int = 22050
     MAX_UPLOAD_SIZE_MB: int = 50
-    ALLOWED_AUDIO_EXTENSIONS: list[str] = [".wav", ".mp3", ".m4a", ".ogg", ".flac"]
+    ALLOWED_AUDIO_EXTENSIONS: list[str] = [".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"]
 
     # TTS
     TTS_MODEL_NAME: str = "tts_models/multilingual/multi-dataset/xtts_v2"

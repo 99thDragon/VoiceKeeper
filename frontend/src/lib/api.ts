@@ -30,6 +30,11 @@ export async function deleteVoiceProfile(id: number) {
   await api.delete(`/voices/${id}`);
 }
 
+export async function trainVoice(voiceId: number) {
+  const res = await api.post(`/voices/${voiceId}/train`);
+  return res.data;
+}
+
 export async function getTrainingStatus(voiceId: number) {
   const res = await api.get(`/voices/${voiceId}/training-status`);
   return res.data;

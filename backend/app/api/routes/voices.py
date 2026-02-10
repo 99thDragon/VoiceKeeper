@@ -1,9 +1,14 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.voice_profile import TrainingStatus, VoiceProfile
+from app.services.voice_trainer import TrainingError, prepare_voice_profile
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/voices", tags=["voices"])
 
@@ -78,6 +83,22 @@ def delete_voice_profile(voice_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Voice profile not found")
     db.delete(profile)
     db.commit()
+
+
+@router.post("/{voice_id}/train")
+def train_voice(voice_id: int, db: Session = Depends(get_db)):
+    profile = db.query(VoiceProfile).filter(VoiceProfile.id == voice_id).first()
+    if not profile:
+        raise HTTPException(status_code=404, detail="Voice profile not found")
+
+    if profile.training_status == TrainingStatus.COMPLETED:
+        return {"voice_id": profile.id, "status": "already_completed"}
+
+    try:
+        prepare_voice_profile(voice_id, db)
+        return {"voice_id": voice_id, "status": "completed"}
+    except TrainingError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/{voice_id}/training-status")
