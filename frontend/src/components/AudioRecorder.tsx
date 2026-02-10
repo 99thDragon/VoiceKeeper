@@ -20,6 +20,7 @@ export default function AudioRecorder({
   const [level, setLevel] = useState(0);
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [countdown, setCountdown] = useState(0); // 3, 2, 1, 0 (0 = not counting)
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -28,6 +29,7 @@ export default function AudioRecorder({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const animFrameRef = useRef<number>(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastBlobRef = useRef<Blob | null>(null);
 
   // Reset the recorder when resetKey changes (after successful upload)
@@ -37,6 +39,7 @@ export default function AudioRecorder({
     setDuration(0);
     setLevel(0);
     setSubmitting(false);
+    setCountdown(0);
     lastBlobRef.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
@@ -46,6 +49,7 @@ export default function AudioRecorder({
     return () => {
       cancelAnimationFrame(animFrameRef.current);
       if (timerRef.current) clearInterval(timerRef.current);
+      if (countdownRef.current) clearInterval(countdownRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
       audioCtxRef.current?.close().catch(() => {});
     };
@@ -72,7 +76,38 @@ export default function AudioRecorder({
     animFrameRef.current = requestAnimationFrame(updateLevel);
   }, []);
 
-  async function startRecording() {
+  function beginCountdown() {
+    // Clear any previous recording preview
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    setAudioUrl(null);
+    lastBlobRef.current = null;
+
+    setCountdown(3);
+    if (countdownRef.current) clearInterval(countdownRef.current);
+
+    countdownRef.current = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          // Countdown finished — start recording
+          if (countdownRef.current) clearInterval(countdownRef.current);
+          countdownRef.current = null;
+          actuallyStartRecording();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  }
+
+  function cancelCountdown() {
+    if (countdownRef.current) {
+      clearInterval(countdownRef.current);
+      countdownRef.current = null;
+    }
+    setCountdown(0);
+  }
+
+  async function actuallyStartRecording() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -117,13 +152,9 @@ export default function AudioRecorder({
         setLevel(0);
       };
 
-      // Clear any previous recording preview
-      if (audioUrl) URL.revokeObjectURL(audioUrl);
-      setAudioUrl(null);
-      lastBlobRef.current = null;
-
       mediaRecorder.start(100);
       setRecording(true);
+      setCountdown(0);
       setDuration(0);
       setPermissionDenied(false);
 
@@ -135,6 +166,7 @@ export default function AudioRecorder({
       // Level metering
       updateLevel();
     } catch {
+      setCountdown(0);
       setPermissionDenied(true);
     }
   }
@@ -183,7 +215,7 @@ export default function AudioRecorder({
         <button
           onClick={() => {
             setPermissionDenied(false);
-            startRecording();
+            beginCountdown();
           }}
           className="mt-2 text-xs underline hover:no-underline"
         >
@@ -195,6 +227,22 @@ export default function AudioRecorder({
 
   return (
     <div className="space-y-4">
+      {/* Countdown overlay */}
+      {countdown > 0 && (
+        <div className="flex flex-col items-center gap-3 rounded-xl bg-gray-50 py-6 dark:bg-gray-900">
+          <span className="text-xs font-medium uppercase tracking-wider text-gray-500">
+            Get ready...
+          </span>
+          <span className="text-5xl font-bold tabular-nums text-blue-600">{countdown}</span>
+          <button
+            onClick={cancelCountdown}
+            className="mt-1 text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
       {/* Level meter */}
       {recording && (
         <div className="flex items-center gap-3">
@@ -215,9 +263,9 @@ export default function AudioRecorder({
 
       {/* Controls */}
       <div className="flex items-center gap-3">
-        {!recording && !audioUrl ? (
+        {!recording && !audioUrl && countdown === 0 ? (
           <button
-            onClick={startRecording}
+            onClick={beginCountdown}
             disabled={disabled || submitting}
             className="flex items-center gap-2 rounded-lg bg-red-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
           >
@@ -238,7 +286,7 @@ export default function AudioRecorder({
           </button>
         ) : null}
 
-        {audioUrl && !recording && (
+        {audioUrl && !recording && countdown === 0 && (
           <>
             <button
               onClick={handleUse}
@@ -270,7 +318,7 @@ export default function AudioRecorder({
               Discard
             </button>
             <button
-              onClick={startRecording}
+              onClick={beginCountdown}
               disabled={submitting}
               className="rounded-lg border border-gray-300 px-4 py-2.5 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-900"
             >
@@ -281,7 +329,7 @@ export default function AudioRecorder({
       </div>
 
       {/* Playback preview */}
-      {audioUrl && !recording && (
+      {audioUrl && !recording && countdown === 0 && (
         <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-900">
           <p className="mb-2 text-xs text-gray-500">Preview your recording:</p>
           <audio controls src={audioUrl} className="w-full" />
